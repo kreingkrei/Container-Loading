@@ -1,0 +1,257 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ── Enums ────────────────────────────────────────────────────────────────────
+
+enum Role {
+  ADMIN
+  MANAGER
+  USER
+}
+
+enum ShipmentStatus {
+  DRAFT
+  OPTIMIZED
+  CONFIRMED
+  SHIPPED
+}
+
+// ── Core models ───────────────────────────────────────────────────────────────
+
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  passwordHash String   @map("password_hash")
+  name         String
+  role         Role     @default(USER)
+  isActive     Boolean  @default(true) @map("is_active")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  shipments       Shipment[]
+  items           Item[]
+  containers      Container[]
+  refreshTokens   RefreshToken[]
+  auditLogs       AuditLog[]
+  reportSnapshots ReportSnapshot[] @relation("UserReportSnapshots")
+  sharedReports   SharedReport[]   @relation("UserSharedReports")
+
+  @@map("users")
+}
+
+model RefreshToken {
+  id        String    @id @default(cuid())
+  userId    String    @map("user_id")
+  tokenHash String    @map("token_hash")
+  expiresAt DateTime  @map("expires_at")
+  revokedAt DateTime? @map("revoked_at")
+  createdAt DateTime  @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("refresh_tokens")
+}
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  userId     String?  @map("user_id")
+  action     String
+  entityType String?  @map("entity_type")
+  entityId   String?  @map("entity_id")
+  metadata   Json?
+  ipAddress  String?  @map("ip_address")
+  userAgent  String?  @map("user_agent")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@map("audit_logs")
+}
+
+model Container {
+  id              String   @id @default(cuid())
+  name            String
+  description     String?
+  length          Float
+  width           Float
+  height          Float
+  maxWeight       Float    @map("max_weight")
+  unit            String   @default("cm")
+  weightUnit      String   @default("kg") @map("weight_unit")
+  createdByUserId String?  @map("created_by_user_id")
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  createdBy          User?               @relation(fields: [createdByUserId], references: [id], onDelete: SetNull)
+  shipments          Shipment[]
+  shipmentContainers ShipmentContainer[]
+
+  @@map("containers")
+}
+
+model Item {
+  id              String   @id @default(cuid())
+  name            String
+  description     String?
+  length          Float
+  width           Float
+  height          Float
+  weight          Float
+  color           String?
+  canRotate       Boolean  @default(true)  @map("can_rotate")
+  canStack        Boolean  @default(true)  @map("can_stack")
+  fragile         Boolean  @default(false)
+  heavy           Boolean  @default(false)
+  keepUpright     Boolean  @default(false) @map("keep_upright")
+  stackLimit      Int?     @map("stack_limit")
+  priority        Int      @default(0)
+  createdByUserId String?  @map("created_by_user_id")
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  createdBy     User?          @relation(fields: [createdByUserId], references: [id], onDelete: SetNull)
+  shipmentItems ShipmentItem[]
+
+  @@map("items")
+}
+
+model Shipment {
+  id          String         @id @default(cuid())
+  name        String
+  description String?
+  notes       String?
+  status      ShipmentStatus @default(DRAFT)
+  containerId String         @map("container_id")
+  userId      String?        @map("user_id")
+  createdAt   DateTime       @default(now()) @map("created_at")
+  updatedAt   DateTime       @updatedAt @map("updated_at")
+
+  container           Container           @relation(fields: [containerId], references: [id])
+  user                User?               @relation(fields: [userId], references: [id])
+  shipmentItems       ShipmentItem[]
+  loadingPlans        LoadingPlan[]
+  availableContainers ShipmentContainer[]
+
+  @@map("shipments")
+}
+
+model ShipmentItem {
+  id            String @id @default(cuid())
+  shipmentId    String @map("shipment_id")
+  itemId        String @map("item_id")
+  quantity      Int    @default(1)
+  deliveryOrder Int?   @map("delivery_order")
+
+  shipment   Shipment          @relation(fields: [shipmentId], references: [id], onDelete: Cascade)
+  item       Item              @relation(fields: [itemId], references: [id])
+  placements LoadingPlanItem[]
+
+  @@unique([shipmentId, itemId])
+  @@map("shipment_items")
+}
+
+model ShipmentContainer {
+  id          String   @id @default(cuid())
+  shipmentId  String   @map("shipment_id")
+  containerId String   @map("container_id")
+  sortOrder   Int      @default(0) @map("sort_order")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  shipment  Shipment  @relation(fields: [shipmentId], references: [id], onDelete: Cascade)
+  container Container @relation(fields: [containerId], references: [id])
+
+  @@unique([shipmentId, containerId])
+  @@map("shipment_containers")
+}
+
+model LoadingPlan {
+  id                    String   @id @default(cuid())
+  shipmentId            String   @map("shipment_id")
+  containerId           String?  @map("container_id")
+  containerIndex        Int      @default(0) @map("container_index")
+  volumeUtilization     Float    @map("volume_utilization")
+  weightUtilization     Float    @map("weight_utilization")
+  totalItems            Int      @map("total_items")
+  loadedItems           Int      @map("loaded_items")
+  notLoadedItems        Int      @map("not_loaded_items")
+  centerX               Float?   @map("center_x")
+  centerY               Float?   @map("center_y")
+  centerZ               Float?   @map("center_z")
+  weightLeft            Float?   @map("weight_left")
+  weightRight           Float?   @map("weight_right")
+  weightFront           Float?   @map("weight_front")
+  weightRear            Float?   @map("weight_rear")
+  riskLevel             String?  @map("risk_level")
+  overallRiskScore      Float?   @map("overall_risk_score")
+  weightBalanceScore    Float?   @map("weight_balance_score")
+  centerOfGravityScore  Float?   @map("center_of_gravity_score")
+  stackSafetyScore      Float?   @map("stack_safety_score")
+  constraintSafetyScore Float?   @map("constraint_safety_score")
+  riskNotes             Json?    @map("risk_notes")
+  createdAt             DateTime @default(now()) @map("created_at")
+
+  shipment        Shipment          @relation(fields: [shipmentId], references: [id], onDelete: Cascade)
+  planItems       LoadingPlanItem[]
+  reportSnapshots ReportSnapshot[]
+  sharedReports   SharedReport[]
+
+  @@map("loading_plans")
+}
+
+model ReportSnapshot {
+  id            String   @id @default(cuid())
+  loadingPlanId String   @map("loading_plan_id")
+  snapshotName  String   @map("snapshot_name")
+  snapshotData  Json     @map("snapshot_data")
+  createdById   String?  @map("created_by")
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  loadingPlan LoadingPlan @relation(fields: [loadingPlanId], references: [id], onDelete: Cascade)
+  createdBy   User?       @relation("UserReportSnapshots", fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@map("report_snapshots")
+}
+
+model SharedReport {
+  id            String    @id @default(cuid())
+  token         String    @unique
+  loadingPlanId String    @map("loading_plan_id")
+  expiresAt     DateTime  @map("expires_at")
+  revokedAt     DateTime? @map("revoked_at")
+  createdById   String?   @map("created_by")
+  createdAt     DateTime  @default(now()) @map("created_at")
+
+  loadingPlan LoadingPlan @relation(fields: [loadingPlanId], references: [id], onDelete: Cascade)
+  createdBy   User?       @relation("UserSharedReports", fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@map("shared_reports")
+}
+
+model LoadingPlanItem {
+  id             String  @id @default(cuid())
+  loadingPlanId  String  @map("loading_plan_id")
+  shipmentItemId String  @map("shipment_item_id")
+  posX           Float   @map("pos_x")
+  posY           Float   @map("pos_y")
+  posZ           Float   @map("pos_z")
+  rotX           Float   @default(0) @map("rot_x")
+  rotY           Float   @default(0) @map("rot_y")
+  rotZ           Float   @default(0) @map("rot_z")
+  placedLength   Float   @map("placed_length")
+  placedWidth    Float   @map("placed_width")
+  placedHeight   Float   @map("placed_height")
+  isLoaded       Boolean @default(true) @map("is_loaded")
+  quantity       Int     @default(1)
+  loadingOrder   Int     @default(0) @map("loading_order")
+
+  loadingPlan  LoadingPlan  @relation(fields: [loadingPlanId], references: [id], onDelete: Cascade)
+  shipmentItem ShipmentItem @relation(fields: [shipmentItemId], references: [id])
+
+  @@map("loading_plan_items")
+}
